@@ -2,6 +2,8 @@
 
 Et lokalt arkiv og dashboardkort til målinger fra [Omron BLE-integrationen](https://github.com/eigger/hass-omron). Integrationen gemmer individuelle målinger i en separat SQLCipher-krypteret SQLite-fil og viser dem efter deres oprindelige måletidspunkt.
 
+Integrationsikon og -logo kommer fra Omron BLE-integrationen; kilde og licens findes i [brand/NOTICE.txt](custom_components/omron_bpm_card_plus/brand/NOTICE.txt). OMRON er et varemærke tilhørende dets ejer; brugen betyder ikke, at dette projekt er tilknyttet eller godkendt af OMRON.
+
 ## Krav
 
 - Home Assistant 2026.12 eller nyere og en installeret, fungerende Omron BLE-integration med handlingen `omron.read_stored_records`.
@@ -13,7 +15,7 @@ Et lokalt arkiv og dashboardkort til målinger fra [Omron BLE-integrationen](htt
 
 1. Tilføj dette GitHub-repository som en brugerdefineret **integration** i HACS/Marketplace, og installér det. Genstart Home Assistant.
 2. Tilføj **HA Omron BPM Card Plus** under **Indstillinger → Enheder og tjenester**, og vælg Omron-enheden.
-3. Tilføj dashboardressourcen `/omron_bpm_card_plus/omron-bpm-card-plus.js?v=0.7.0` som **JavaScript-modul** under **Indstillinger → Dashboards → Ressourcer**, og genindlæs browseren. Ved opgradering skal den eksisterende ressources URL opdateres i stedet for at oprette en dublet.
+3. Tilføj dashboardressourcen `/omron_bpm_card_plus/omron-bpm-card-plus.js?v=0.7.1` som **JavaScript-modul** under **Indstillinger → Dashboards → Ressourcer**, og genindlæs browseren. Ved opgradering skal den eksisterende ressources URL opdateres i stedet for at oprette en dublet.
 4. Tilføj kortet i et dashboard:
 
 ```yaml

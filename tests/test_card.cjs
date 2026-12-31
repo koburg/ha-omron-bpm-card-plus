@@ -76,3 +76,147 @@ test("loads older pages from the archive", async () => {
   assert.equal(card._page, 1);
   assert.equal(card._data.records.length, 21);
 });
+
+test("visual editor exposes aliases and persistent history settings", () => {
+  const form = Card.getConfigForm();
+  assert.deepEqual(form.schema.map((field) => field.name),
+    ["user_1_name", "user_2_name", "history_limit", "page_size", "show_indicator", "entry_id"]);
+  const card = new Card();
+  card.setConfig({ history_limit: "10", page_size: 5, user_1_name: "Alex" });
+  assert.equal(card._historyLimit, 10);
+  assert.equal(card._pageSize, 5);
+  assert.throws(() => card.setConfig({ history_limit: "" }), /seneste/);
+  assert.throws(() => card.setConfig({ page_size: -1 }), /helt tal/);
+  assert.throws(() => card.setConfig({ show_indicator: "false" }), /slået til eller fra/);
+});
+
+test("limits the newest readings independently of the chart period and page size", () => {
+  const card = new Card();
+  card.setConfig({ user_1_name: '<Alex & Co>', page_size: 3 });
+  card._entry = "demo";
+  card._unlocked = true;
+  const records = Array.from({ length: 25 }, (_, i) => ({
+    measured_at: "2020-01-01T00:00:00Z", sys: 120 + i, dia: 80, bpm: 65,
+  }));
+  card._data = { records, total: records.length };
+  for (const limit of [5, 10, 15, 20]) {
+    card._historyLimit = limit;
+    assert.equal(card._historyRecords().length, limit);
+    card._page = 1;
+    card._render();
+    assert.equal((card.shadowRoot.innerHTML.match(/<tr><td>/g) || []).length, Math.min(3, limit - 3));
+    assert.match(card.shadowRoot.innerHTML, /&lt;Alex &amp; Co&gt;/);
+    assert.match(card.shadowRoot.innerHTML, />SYS</);
+    assert.match(card.shadowRoot.innerHTML, />DIA</);
+  }
+  assert.equal(card._filtered().length, 0);
+});
+
+test("loads all readings across archive batches when all per page is selected", async () => {
+  const card = new Card();
+  card.setConfig({ page_size: 0 });
+  card._unlocked = true;
+  const records = Array.from({ length: 1002 }, (_, i) => ({ sys: i }));
+  card._data = { records: records.slice(0, 500), total: records.length };
+  const offsets = [];
+  card._call = async (_type, { offset }) => {
+    offsets.push(offset);
+    return { records: records.slice(offset, offset + 500), total: records.length };
+  };
+  await card._refreshHistory();
+  assert.deepEqual(offsets, [500, 1000]);
+  assert.equal(card._historyRecords().length, 1002);
+  assert.equal(card._page, 0);
+});
+
+test("respects the selected count even with all readings per page", async () => {
+  const card = new Card();
+  card.setConfig({ history_limit: "15", page_size: 0 });
+  card._unlocked = true;
+  card._data = { records: Array(500).fill({}), total: 1000 };
+  card._call = async () => { throw new Error("Should not fetch more"); };
+  await card._refreshHistory();
+  assert.equal(card._historyRecords().length, 15);
+  assert.equal(card._error, "");
+});
+
+test("reports a failed history fetch without advancing the page", async () => {
+  const card = new Card();
+  card.setConfig({ page_size: 500 });
+  card._unlocked = true;
+  card._data = { records: Array(500).fill({}), total: 501 };
+  card._call = async () => { throw new Error("Hentning fejlede"); };
+  await card._older();
+  assert.equal(card._page, 0);
+  assert.equal(card._error, "Hentning fejlede");
+  assert.equal(card._busy, false);
+});
+
+test("releases the busy state when an update supersedes history loading", async () => {
+  const card = new Card();
+  card.setConfig({ page_size: 0 });
+  card._unlocked = true;
+  card._data = { records: [], total: 1 };
+  let resolveQuery;
+  card._call = () => new Promise((resolve) => { resolveQuery = resolve; });
+  const pending = card._refreshHistory();
+  card._revision++;
+  resolveQuery({ records: [{}], total: 1 });
+  await pending;
+  assert.equal(card._busy, false);
+  assert.equal(card._data.records.length, 0);
+});
+
+test("compares either component against home reference levels without diagnosing", () => {
+  const card = new Card();
+  for (const [sys, dia, kind] of [
+    [122, 78, "below"], [124, 79, "below"],
+    [125, 79, "upper"], [124, 80, "upper"], [134, 84, "upper"],
+    [135, 80, "grade1"], [120, 85, "grade1"], [154, 94, "grade1"],
+    [155, 80, "grade2"], [120, 95, "grade2"], [174, 104, "grade2"],
+    [175, 80, "grade3"], [120, 105, "grade3"],
+    [135, 105, "grade3"], [175, 85, "grade3"],
+    [90, 70, "low"], [110, 60, "low"],
+    [135, 60, "grade1"], [90, 105, "grade3"],
+  ]) {
+    assert.equal(card._readingIndicator({ sys, dia }).kind, kind, `${sys}/${dia}`);
+  }
+  assert.match(card._readingIndicator({ sys: 135, dia: 60 }).label, /grad 1 · lavt tal/);
+  assert.equal(card._readingIndicator({ sys: 122, dia: 78, cuff_loose: true }).kind, "flagged");
+  assert.equal(card._readingIndicator({ sys: 140, dia: 80, body_movement: true }).kind, "grade1");
+  assert.equal(card._readingIndicator(null), null);
+  assert.equal(card._readingIndicator({ sys: 0, dia: 78 }), null);
+  assert.equal(card._readingIndicator({ sys: 122 }), null);
+});
+
+test("renders the reference and measurement-flag caveats beside the latest reading", () => {
+  const card = new Card();
+  card.setConfig({});
+  card._entry = "demo";
+  card._unlocked = true;
+  card._data = {
+    records: [{ sys: 135, dia: 80, bpm: 70, body_movement: true, measured_at: "2026-01-01T00:00:00Z" }],
+    total: 1,
+  };
+  card._render();
+  assert.match(card.shadowRoot.innerHTML, /Interval for grad 1/);
+  assert.match(card.shadowRoot.innerHTML, /En enkeltmåling er ikke en diagnose/);
+  assert.match(card.shadowRoot.innerHTML, /Måleren har markeret målingen/);
+});
+
+test("visual editor can hide the level while keeping the single-measurement caveat", () => {
+  const card = new Card();
+  card.setConfig({ show_indicator: false });
+  card._entry = "demo";
+  card._unlocked = true;
+  card._data = {
+    records: [{ sys: 175, dia: 80, bpm: 70, measured_at: "2026-01-01T00:00:00Z" }],
+    total: 1,
+  };
+  card._render();
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /<span class="indicator grade3">/);
+  assert.match(card.shadowRoot.innerHTML, /En enkeltmåling er ikke en diagnose/);
+  card._started = true;
+  card.setConfig({ show_indicator: true });
+  assert.match(card.shadowRoot.innerHTML, /<span class="indicator grade3">/);
+});

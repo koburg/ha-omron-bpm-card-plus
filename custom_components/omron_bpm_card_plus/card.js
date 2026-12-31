@@ -65,6 +65,7 @@ class OmronBpmCardPlus extends HTMLElement {
     if (entryChanged) {
       this._revision++;
       this._initialization = null;
+      this._closeExport();
       this._unsubscribe?.();
       this._unsubscribe = null;
       this._started = false;
@@ -89,6 +90,7 @@ class OmronBpmCardPlus extends HTMLElement {
   disconnectedCallback() {
     this._revision++;
     this._initialization = null;
+    this._closeExport();
     if (this._unsubscribe) this._unsubscribe();
     this._unsubscribe = null;
     this._started = false;
@@ -119,6 +121,7 @@ class OmronBpmCardPlus extends HTMLElement {
         if (this._initialization !== initialization) return;
         if (event.data.entry_id !== this._entry) return;
         if (event.data.locked) {
+          this._closeExport();
           this._unlocked = false;
           this._data = { records: [], total: 0 };
           this._render();
@@ -217,6 +220,7 @@ class OmronBpmCardPlus extends HTMLElement {
   async _lock() {
     try {
       await this._call("lock");
+      this._closeExport();
       this._unlocked = false;
       this._data = { records: [], total: 0 };
       this._notice = "";
@@ -234,6 +238,15 @@ class OmronBpmCardPlus extends HTMLElement {
 
   _historyRecords() {
     return this._historyLimit ? this._data.records.slice(0, this._historyLimit) : this._data.records;
+  }
+
+  _pageRecords() {
+    const records = this._historyRecords();
+    return this._pageSize ? records.slice(this._page * this._pageSize, (this._page + 1) * this._pageSize) : records;
+  }
+
+  _userName(user) {
+    return this._config?.[`user_${user}_name`]?.trim() || `Bruger ${user}`;
   }
 
   _historyTotal() {
@@ -290,6 +303,95 @@ class OmronBpmCardPlus extends HTMLElement {
         this._page--;
         this._error = error.message || "Kunne ikke hente ældre målinger.";
       }
+    } finally {
+      if (this._historyTask === task) {
+        this._historyTask = null;
+        this._busy = false;
+        this._render();
+      }
+    }
+  }
+
+  _closeExport() {
+    if (this._exportWindow && !this._exportWindow.closed) this._exportWindow.close();
+    this._exportWindow = null;
+  }
+
+  _exportHtml(records, userName, scope) {
+    const esc = (value) => this._escape(value);
+    const rows = records.map((record) => `<tr><td>${esc(this._date(record.measured_at))}<br><small>${esc(record.measured_at)}</small></td><td>${esc(record.sys)}</td><td>${esc(record.dia)}</td><td>${esc(record.bpm)}</td><td>${esc(this._flags(record))}</td></tr>`).join("");
+    return `<!doctype html><html lang="da"><head><meta charset="utf-8"><title>Omron målinger</title>
+      <style>
+        body{font-family:system-ui,sans-serif;color:#173c3b;margin:32px}h1{font-size:24px;margin-bottom:6px}
+        .info{color:#425d59;font-size:13px}.actions{margin:20px 0}.actions button{font:inherit;padding:10px 14px;cursor:pointer}
+        table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:9px 6px;border-bottom:1px solid #d5e0dc}
+        th{font-size:11px;color:#425d59}thead{display:table-header-group}tr{break-inside:avoid}
+        .note{font-size:12px;margin-top:20px} @media print{body{margin:0}.actions{display:none}} @page{margin:15mm}
+      </style></head><body>
+      <h1>Omron · blodtryksmålinger</h1>
+      <p class="info">${esc(userName)} · ${esc(scope)} · ${records.length} målinger<br>Tidspunkter vises i denne enheds lokale tidszone og i arkivets oprindelige format.</p>
+      <div class="actions"><button id="print-pdf" type="button">Udskriv / Gem som PDF</button>
+      <p>Vælg “Gem som PDF” i udskriftsdialogen, og luk vinduet efter brug. PDF-filen er ikke krypteret og indeholder følsomme helbredsoplysninger.</p></div>
+      <table><thead><tr><th>Tidspunkt</th><th>SYS<br>mmHg</th><th>DIA<br>mmHg</th><th>Puls<br>bpm</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="note">En enkeltmåling er ikke en diagnose. Personlige mål og symptomer skal vurderes individuelt.</p>
+      </body></html>`;
+  }
+
+  async _exportPdf(all) {
+    if (this._busy || !this._unlocked) return;
+    this._closeExport();
+    let popup;
+    try {
+      popup = window.open("", "_blank");
+    } catch (error) {
+      this._error = `Kunne ikke åbne eksportvinduet: ${error.message}`;
+      this._render();
+      return;
+    }
+    if (!popup) {
+      this._error = "Eksportvinduet blev blokeret. Tillad pop op-vinduer og prøv igen.";
+      this._render();
+      return;
+    }
+    this._exportWindow = popup;
+    const user = this._user;
+    const revision = this._revision;
+    const expectedTotal = this._data.total;
+    const target = this._historyTotal();
+    const userName = this._userName(user);
+    const scope = all ? "Alle valgte målinger" : `Side ${this._page + 1}`;
+    const records = all ? this._historyRecords().slice() : this._pageRecords();
+    const task = this._historyTask = {};
+    this._busy = true;
+    this._error = "";
+    this._render();
+    try {
+      popup.opener = null;
+      popup.document.title = "Eksport af Omron-målinger";
+      popup.document.body.textContent = "Henter målinger til eksport …";
+      while (all && records.length < target) {
+        const next = await this._call("query", { user, offset: records.length });
+        if (revision !== this._revision || user !== this._user || !this._unlocked) {
+          throw new Error("Arkivet eller visningen blev ændret under eksporten. Prøv igen.");
+        }
+        if (popup.closed) throw new Error("Eksportvinduet blev lukket. Prøv igen.");
+        if (next.total !== expectedTotal) {
+          throw new Error("Arkivet blev ændret under eksporten. Prøv igen.");
+        }
+        if (!next.records.length) throw new Error("Kunne ikke hente alle valgte målinger.");
+        records.push(...next.records.slice(0, target - records.length));
+      }
+      if (!records.length) throw new Error("Der er ingen målinger at eksportere.");
+      if (popup.closed) throw new Error("Eksportvinduet blev lukket. Prøv igen.");
+      popup.document.open();
+      popup.document.write(this._exportHtml(records, userName, scope));
+      popup.document.close();
+      popup.document.getElementById("print-pdf").addEventListener("click", () => popup.print());
+      popup.focus();
+    } catch (error) {
+      if (!popup.closed) popup.close();
+      if (this._exportWindow === popup) this._exportWindow = null;
+      this._error = error.message || "Kunne ikke eksportere målingerne.";
     } finally {
       if (this._historyTask === task) {
         this._historyTask = null;
@@ -395,12 +497,11 @@ class OmronBpmCardPlus extends HTMLElement {
     if (!this.shadowRoot) return;
     const esc = (x) => this._escape(x);
     const records = this._filtered();
-    const history = this._historyRecords();
-    const page = this._pageSize ? history.slice(this._page * this._pageSize, (this._page + 1) * this._pageSize) : history;
+    const page = this._pageRecords();
     const latest = this._data.records[0];
     const assessment = this._readingIndicator(latest);
     const indicator = this._config?.show_indicator !== false ? assessment : null;
-    const name = (n) => this._config?.[`user_${n}_name`]?.trim() || `Bruger ${n}`;
+    const name = (n) => this._userName(n);
     const tabs = [1, 2].map((n) => `<button class="tab ${n === this._user ? "selected" : ""}" data-user="${n}" aria-pressed="${n === this._user}" ${this._busy ? "disabled" : ""}>${esc(name(n))}</button>`).join("");
     const rows = page.map((r) => `<tr><td>${esc(this._date(r.measured_at))}</td><td><strong>${esc(r.sys)} / ${esc(r.dia)}</strong> <span>mmHg</span></td><td>${esc(r.bpm)} <span>bpm</span></td><td>${esc(this._flags(r))}</td></tr>`).join("");
     this.shadowRoot.innerHTML = `
@@ -450,6 +551,7 @@ class OmronBpmCardPlus extends HTMLElement {
           <div class="history-controls"><label>Vis målinger<select id="history-limit" ${this._busy ? "disabled" : ""}>${[[0,"Alle"],...[5,10,15,20].map((n) => [n,`Seneste ${n}`])].map(([n,label]) => `<option value="${n}" ${n === this._historyLimit ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>Målinger pr. side · 0 = alle<input id="page-size" type="number" min="0" step="1" value="${this._pageSize}" ${this._busy ? "disabled" : ""}></label></div>
           <div class="table"><table><thead><tr><th>Tidspunkt</th><th>Blodtryk</th><th>Puls</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Ingen målinger i arkivet.</td></tr>'}</tbody></table></div>
           <div class="footer"><button class="subtle" id="newer" ${this._page === 0 || this._busy ? "disabled" : ""}>← Nyere</button><button class="subtle" id="older" ${this._busy || !this._pageSize || (this._page + 1) * this._pageSize >= this._historyTotal() ? "disabled" : ""}>Ældre →</button></div>
+          <div class="footer"><button class="action" id="export-page" ${this._busy || !page.length ? "disabled" : ""}>PDF · denne side</button><button class="action" id="export-all" ${this._busy || !this._historyTotal() ? "disabled" : ""}>PDF · alle valgte</button></div><div class="muted">PDF gemmes via udskriftsdialogen og er ikke krypteret.</div>
           <div class="footer"><button class="action" id="import" ${this._busy ? "disabled" : ""}>Hent målerens hukommelse</button><button class="action" id="choose-file" ${this._busy ? "disabled" : ""}>Importér JSON</button><input id="import-file" type="file" accept=".json,.txt,application/json,text/plain" hidden><button class="subtle" id="lock" ${this._busy ? "disabled" : ""}>Lås arkiv</button></div>`}
       </div></ha-card>`;
     this.shadowRoot.querySelector("#unlock")?.addEventListener("click", () => this._unlock());
@@ -459,6 +561,8 @@ class OmronBpmCardPlus extends HTMLElement {
     this.shadowRoot.querySelector("#lock")?.addEventListener("click", () => this._lock());
     this.shadowRoot.querySelector("#older")?.addEventListener("click", () => this._older());
     this.shadowRoot.querySelector("#newer")?.addEventListener("click", () => { this._page--; this._render(); });
+    this.shadowRoot.querySelector("#export-page")?.addEventListener("click", () => this._exportPdf(false));
+    this.shadowRoot.querySelector("#export-all")?.addEventListener("click", () => this._exportPdf(true));
     this.shadowRoot.querySelector("#history-limit")?.addEventListener("change", (event) => {
       this._historyLimit = Number(event.target.value);
       this._page = 0;

@@ -13,7 +13,7 @@ Et lokalt arkiv og dashboardkort til målinger fra [Omron BLE-integrationen](htt
 
 1. Tilføj dette GitHub-repository som en brugerdefineret **integration** i HACS/Marketplace, og installér det. Genstart Home Assistant.
 2. Tilføj **HA Omron BPM Card Plus** under **Indstillinger → Enheder og tjenester**, og vælg Omron-enheden.
-3. Tilføj dashboardressourcen `/omron_bpm_card_plus/omron-bpm-card-plus.js?v=0.6.0` som **JavaScript-modul** under **Indstillinger → Dashboards → Ressourcer**, og genindlæs browseren. Ved opgradering skal den eksisterende ressources URL opdateres i stedet for at oprette en dublet.
+3. Tilføj dashboardressourcen `/omron_bpm_card_plus/omron-bpm-card-plus.js?v=0.7.0` som **JavaScript-modul** under **Indstillinger → Dashboards → Ressourcer**, og genindlæs browseren. Ved opgradering skal den eksisterende ressources URL opdateres i stedet for at oprette en dublet.
 4. Tilføj kortet i et dashboard:
 
 ```yaml
@@ -33,6 +33,10 @@ For at indsamle nye målinger automatisk skal du i Omron-integrationens indstill
 Import sammenligner bruger, måletid, systolisk/diastolisk værdi og puls. Gentagelser i samme udtræk bevares, og sekvensnumre bruges for fremtidige events. Ved identiske målinger med præcis samme tidspunkt og værdier kan forskellige kilders poster ikke altid entydigt sammenkobles.
 
 På selve kortet kan du vælge alle eller de seneste 5, 10, 15 eller 20 målinger og et valgfrit antal pr. side; 0 viser alle valgte målinger på én side. Disse hurtigvalg gælder, indtil kortet genindlæses. Listen viser de seneste målinger uanset grafens periodevalg, og kortet henter automatisk flere poster fra arkivet efter behov.
+
+Vælg **PDF · denne side** for den viste side eller **PDF · alle valgte** for hele den valgte liste, også når den fylder flere sider. Eksporten gælder den valgte bruger og påvirkes ikke af grafens periodevalg. I det nye vindue vælges **Udskriv / Gem som PDF**, hvorefter du vælger PDF i browserens udskriftsdialog. Tillad om nødvendigt pop op-vinduer. Udskriftsvisningen indeholder måletid, SYS, DIA, puls og målerens statusflag; tiderne vises både lokalt og i arkivets oprindelige format. Hvis arkivet ændres under hentningen, afbrydes eksporten, og du kan prøve igen.
+
+Udskriftsvisningen oprettes lokalt uden en ekstern PDF-tjeneste. **En gemt PDF er ikke beskyttet af arkivets kryptering** og indeholder følsomme helbredsoplysninger; beskyt filen, og vær opmærksom på eventuelle printer- eller cloudtjenester, du selv vælger.
 
 I dashboardets visuelle korteditor kan du gemme standardvalg for listen, indtaste visningsnavne for bruger 1 og 2 og vælge, om blodtryksniveauet skal vises. Navnene ændrer kun kortets etiketter, ikke brugerne eller målingerne i arkivet. Indstillingerne gemmes i dashboardets konfiguration, ikke i den krypterede database.
 

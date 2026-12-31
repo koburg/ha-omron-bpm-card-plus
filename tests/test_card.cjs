@@ -220,3 +220,142 @@ test("visual editor can hide the level while keeping the single-measurement cave
   card.setConfig({ show_indicator: true });
   assert.match(card.shadowRoot.innerHTML, /<span class="indicator grade3">/);
 });
+
+function exportWindow() {
+  const listeners = {};
+  const popup = {
+    closed: false,
+    document: {
+      body: {},
+      open() {},
+      write(html) { this.html = html; },
+      close() {},
+      getElementById(id) {
+        assert.equal(id, "print-pdf");
+        return { addEventListener: (event, handler) => { listeners[event] = handler; } };
+      },
+    },
+    close() { this.closed = true; },
+    focus() {},
+    print() { this.printed = true; },
+  };
+  popup.listeners = listeners;
+  return popup;
+}
+
+function exportRecord(i) {
+  return { measured_at: "2026-01-01T10:01:02+01:00", sys: 120 + i, dia: 80, bpm: 65 };
+}
+
+test("exports only the visible page, escaping aliases and retaining timestamps and flags", async () => {
+  const card = new Card();
+  card.setConfig({ page_size: 2, user_1_name: "<Alex & Co>" });
+  card._unlocked = true;
+  card._data = { records: Array.from({ length: 5 }, (_, i) => exportRecord(i)), total: 5 };
+  card._data.records[2].body_movement = true;
+  card._page = 1;
+  const popup = exportWindow();
+  window.open = () => popup;
+  await card._exportPdf(false);
+  const html = popup.document.html;
+  assert.match(html, /&lt;Alex &amp; Co&gt; · Side 2 · 2 målinger/);
+  assert.match(html, /2026-01-01T10:01:02\+01:00/);
+  assert.match(html, />122<\/td>/);
+  assert.match(html, />123<\/td>/);
+  assert.doesNotMatch(html, />120<\/td>|>124<\/td>/);
+  assert.match(html, /Bevægelse/);
+  assert.match(html, /En enkeltmåling er ikke en diagnose/);
+  popup.listeners.click();
+  assert.equal(popup.printed, true);
+  assert.equal(popup.closed, false);
+});
+
+test("exports every selected reading across archive batches for the selected user", async () => {
+  const card = new Card();
+  card.setConfig({ page_size: 20, user_2_name: "Bruger to" });
+  card._unlocked = true;
+  card._user = 2;
+  const records = Array.from({ length: 1002 }, (_, i) => exportRecord(i));
+  card._data = { records: records.slice(0, 500), total: records.length };
+  const offsets = [];
+  card._call = async (type, options) => {
+    assert.equal(type, "query");
+    assert.equal(options.user, 2);
+    offsets.push(options.offset);
+    return { records: records.slice(options.offset, options.offset + 500), total: records.length };
+  };
+  const popup = exportWindow();
+  window.open = () => popup;
+  await card._exportPdf(true);
+  assert.deepEqual(offsets, [500, 1000]);
+  assert.match(popup.document.html, /Bruger to · Alle valgte målinger · 1002 målinger/);
+  assert.equal((popup.document.html.match(/<tr><td>/g) || []).length, 1002);
+  assert.equal(card._busy, false);
+});
+
+test("all selected export respects the latest-reading limit", async () => {
+  const card = new Card();
+  card.setConfig({ history_limit: "5", page_size: 2 });
+  card._unlocked = true;
+  card._data = { records: Array.from({ length: 10 }, (_, i) => exportRecord(i)), total: 10 };
+  card._call = async () => { throw new Error("Should not fetch more"); };
+  const popup = exportWindow();
+  window.open = () => popup;
+  await card._exportPdf(true);
+  assert.match(popup.document.html, /Alle valgte målinger · 5 målinger/);
+  assert.equal((popup.document.html.match(/<tr><td>/g) || []).length, 5);
+});
+
+test("reports blocked popups and never exports a locked archive", async () => {
+  const card = new Card();
+  card.setConfig({});
+  let calls = 0;
+  window.open = () => { calls++; return null; };
+  await card._exportPdf(true);
+  assert.equal(calls, 0);
+  card._unlocked = true;
+  await card._exportPdf(true);
+  assert.equal(calls, 1);
+  assert.match(card._error, /blokeret/);
+  window.open = () => { throw new Error("Browseren nægtede adgang"); };
+  await card._exportPdf(true);
+  assert.match(card._error, /Browseren nægtede adgang/);
+});
+
+test("does not export incomplete data when a query fails or the archive changes", async (t) => {
+  for (const scenario of ["failure", "changed total", "changed view", "locked"]) {
+    await t.test(scenario, async () => {
+      const card = new Card();
+      card.setConfig({});
+      card._unlocked = true;
+      card._data = { records: [exportRecord(0)], total: 2 };
+      const popup = exportWindow();
+      window.open = () => popup;
+      card._call = async () => {
+        if (scenario === "failure") throw new Error("Hentning fejlede");
+        if (scenario === "changed view") card._revision++;
+        if (scenario === "locked") card._unlocked = false;
+        return { records: [exportRecord(1)], total: scenario === "changed total" ? 3 : 2 };
+      };
+      await card._exportPdf(true);
+      assert.equal(popup.closed, true);
+      assert.equal(popup.document.html, undefined);
+      assert.match(card._error, scenario === "failure" ? /Hentning fejlede/ : /ændret/);
+      assert.equal(card._busy, false);
+    });
+  }
+});
+
+test("closes an export window when the card locks", async () => {
+  const card = new Card();
+  card.setConfig({});
+  card._unlocked = true;
+  card._data = { records: [exportRecord(0)], total: 1 };
+  const popup = exportWindow();
+  window.open = () => popup;
+  await card._exportPdf(false);
+  card._call = async () => {};
+  await card._lock();
+  assert.equal(popup.closed, true);
+  assert.equal(card._exportWindow, null);
+});

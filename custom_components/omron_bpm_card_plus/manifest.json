@@ -1,0 +1,12 @@
+{
+  "domain": "omron_bpm_card_plus",
+  "name": "HA Omron BPM Card Plus",
+  "codeowners": ["@koburg"],
+  "config_flow": true,
+  "dependencies": ["http", "websocket_api"],
+  "documentation": "https://github.com/koburg/ha-omron-bpm-card-plus",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/koburg/ha-omron-bpm-card-plus/issues",
+  "requirements": ["sqlcipher3==0.7.0"],
+  "version": "0.1.0"
+}

@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Omron BPM Card Plus",
+        "description": "Vælg en Omron-blodtryksmåler. Databasen låses op fra kortet efter genstart.",
+        "data": {
+          "device_id": "Omron-enhed"
+        }
+      }
+    },
+    "error": {
+      "no_devices": "Ingen Omron-enheder blev fundet.",
+      "invalid_device": "Vælg en tilgængelig Omron-enhed."
+    },
+    "abort": {
+      "already_configured": "Enheden er allerede tilføjet."
+    }
+  }
+}

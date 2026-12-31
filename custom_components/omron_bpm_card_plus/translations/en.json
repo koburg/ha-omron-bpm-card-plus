@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Omron BPM Card Plus",
+        "description": "Select an Omron blood pressure monitor. Unlock the database from the card after restarting.",
+        "data": {
+          "device_id": "Omron device"
+        }
+      }
+    },
+    "error": {
+      "no_devices": "No Omron devices were found.",
+      "invalid_device": "Select an available Omron device."
+    },
+    "abort": {
+      "already_configured": "The device is already configured."
+    }
+  }
+}
